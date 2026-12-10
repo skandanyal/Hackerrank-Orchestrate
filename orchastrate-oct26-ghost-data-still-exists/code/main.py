@@ -33,6 +33,7 @@ from engines import (
     EvidenceParser,
     sort_steps
 )
+from engines.evidence_engine import VISION_USAGE
 
 
 def run_audit(dataset_dir: str, input_csv: str, output_csv: str):
@@ -86,6 +87,12 @@ def run_audit(dataset_dir: str, input_csv: str, output_csv: str):
             writer.writerow([r['case_id'], r['deletion_status'], r['steps_json']])
 
     print("Audit run finished successfully.")
+    if VISION_USAGE.get('calls', 0) > 0 or VISION_USAGE.get('cache_hits', 0) > 0:
+        print(
+            f"Vision Usage: model={VISION_USAGE.get('model')}, "
+            f"calls={VISION_USAGE.get('calls')}, cache_hits={VISION_USAGE.get('cache_hits')}, "
+            f"input_tokens={VISION_USAGE.get('input_tokens')}, output_tokens={VISION_USAGE.get('output_tokens')}"
+        )
 
 
 def main():

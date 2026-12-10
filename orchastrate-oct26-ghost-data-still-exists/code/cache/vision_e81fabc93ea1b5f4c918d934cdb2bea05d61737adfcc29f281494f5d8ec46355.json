@@ -1,0 +1,45 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "usage": {
+    "input_tokens": 1307,
+    "output_tokens": 342
+  },
+  "records": [
+    {
+      "emails": [
+        "jain.aditi@gmail.com"
+      ],
+      "user_ids": [],
+      "system_id": "integration_service",
+      "resource_id": "data_flow_111",
+      "state": "ACTIVE",
+      "notes": "Connector data_flow_111 pointing to customer_analytics_warehouse with email selector"
+    },
+    {
+      "emails": [
+        "lucia-torres@gmail.com"
+      ],
+      "user_ids": [],
+      "system_id": "integration_service",
+      "resource_id": "data_flow_9846",
+      "state": "ACTIVE",
+      "notes": "Connector data_flow_9846 pointing to customer_analytics_warehouse with email selector"
+    },
+    {
+      "emails": [],
+      "user_ids": [],
+      "system_id": "integration_service",
+      "resource_id": "order_notifications",
+      "state": "ACTIVE",
+      "notes": "Connector order notifications pointing to notification_service"
+    },
+    {
+      "emails": [],
+      "user_ids": [],
+      "system_id": "integration_service",
+      "resource_id": "delivery_tracking",
+      "state": "ACTIVE",
+      "notes": "Connector delivery tracking pointing to logistics_warehouse"
+    }
+  ]
+}

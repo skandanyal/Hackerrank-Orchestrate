@@ -1,0 +1,19 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "usage": {
+    "input_tokens": 1333,
+    "output_tokens": 111
+  },
+  "records": [
+    {
+      "emails": [
+        "sj.park@naver.com"
+      ],
+      "user_ids": [],
+      "system_id": "marketing_platform",
+      "resource_id": "marketing_001",
+      "state": "ACTIVE",
+      "notes": "Soo-jin Park profile is active with email sj.park@naver.com and marketing_001 identifier."
+    }
+  ]
+}

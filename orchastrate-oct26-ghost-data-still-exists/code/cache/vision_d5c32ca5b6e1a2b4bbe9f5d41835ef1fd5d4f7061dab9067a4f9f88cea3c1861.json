@@ -1,0 +1,37 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "usage": {
+    "input_tokens": 1321,
+    "output_tokens": 235
+  },
+  "records": [
+    {
+      "records": [
+        {
+          "emails": [
+            "haruka.s1838@zoho.com"
+          ],
+          "user_ids": [
+            "user_11"
+          ],
+          "system_id": "identity_service",
+          "resource_id": "account_5762",
+          "state": "ACTIVE",
+          "notes": "Customer profile for Haruka Sato with Silver tier status and Japanese language preference."
+        },
+        {
+          "emails": [
+            "haruka.s1838@zoho.com"
+          ],
+          "user_ids": [
+            "user_11"
+          ],
+          "system_id": "support_platform",
+          "resource_id": "support_9538",
+          "state": "ACTIVE",
+          "notes": "Support ticket history including CS-8538 and support_9538."
+        }
+      ]
+    }
+  ]
+}

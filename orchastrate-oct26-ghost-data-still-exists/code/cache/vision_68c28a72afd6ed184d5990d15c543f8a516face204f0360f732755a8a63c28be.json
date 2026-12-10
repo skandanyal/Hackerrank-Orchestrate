@@ -1,0 +1,29 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "usage": {
+    "input_tokens": 1333,
+    "output_tokens": 189
+  },
+  "records": [
+    {
+      "emails": [],
+      "user_ids": [
+        "user_17"
+      ],
+      "system_id": "identity_service",
+      "resource_id": "account_001",
+      "state": "ACTIVE",
+      "notes": "Customer reference profile for user_17 under Account Platform."
+    },
+    {
+      "emails": [],
+      "user_ids": [
+        "user_17"
+      ],
+      "system_id": "support_platform",
+      "resource_id": "support_789",
+      "state": "ACTIVE",
+      "notes": "Support records CS-3245 and CS-3378 linked to customer user_17."
+    }
+  ]
+}

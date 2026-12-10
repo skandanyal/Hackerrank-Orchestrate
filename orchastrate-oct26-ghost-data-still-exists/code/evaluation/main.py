@@ -6,6 +6,7 @@ and computes case-level, step-level, field-level, and sequence accuracy metrics.
 
 import json
 import os
+import subprocess
 import sys
 from typing import List, Dict, Any, Tuple
 import pandas as pd
@@ -38,6 +39,7 @@ def evaluate_predictions(pred_df: pd.DataFrame, gt_df: pd.DataFrame) -> Dict[str
     
     total_seq_eval = 0
     correct_seq = 0
+    mismatches = []
     
     step_fields = ['phase', 'system_id', 'resource_id', 'operation', 'state', 'evidence_id']
     
@@ -89,12 +91,22 @@ def evaluate_predictions(pred_df: pd.DataFrame, gt_df: pd.DataFrame) -> Dict[str
                     correct_fields += 1
                     
         # Sequence accuracy: check if sequence of step_keys matches exactly
+        g_seq = [step_key(s) for s in g_steps]
+        p_seq = [step_key(s) for s in p_steps]
         if len(g_steps) > 0 or len(p_steps) > 0:
             total_seq_eval += 1
-            g_seq = [step_key(s) for s in g_steps]
-            p_seq = [step_key(s) for s in p_steps]
             if g_seq == p_seq:
                 correct_seq += 1
+        if g_seq != p_seq:
+            g_set = set(g_seq)
+            p_set = set(p_seq)
+            mismatches.append({
+                "case_id": cid,
+                "expected_status": g_status,
+                "predicted_status": p_status,
+                "missing_steps": [k for k in g_seq if k not in p_set],
+                "extra_steps": [k for k in p_seq if k not in g_set],
+            })
 
     precision = total_matched_steps / total_predicted_steps if total_predicted_steps > 0 else 1.0
     recall = total_matched_steps / total_expected_steps if total_expected_steps > 0 else 1.0
@@ -113,8 +125,27 @@ def evaluate_predictions(pred_df: pd.DataFrame, gt_df: pd.DataFrame) -> Dict[str
         "sequence_accuracy": seq_acc,
         "matched_steps": total_matched_steps,
         "expected_steps": total_expected_steps,
-        "predicted_steps": total_predicted_steps
+        "predicted_steps": total_predicted_steps,
+        "mismatches": mismatches,
     }
+
+
+def _print_eval_report(label: str, eval_metrics: Dict[str, Any]) -> None:
+    print(f"\nEvaluation Results for {label}:")
+    for k, v in eval_metrics.items():
+        if k == "mismatches":
+            continue
+        if isinstance(v, float):
+            print(f"  {k:20s}: {v*100:6.2f}%")
+        else:
+            print(f"  {k:20s}: {v}")
+
+    mismatches = eval_metrics.get("mismatches", [])
+    print(f"\nSequence Mismatches ({len(mismatches)} cases):")
+    for m in mismatches:
+        print(f"  [{m['case_id']}] expected_status={m['expected_status']} vs predicted_status={m['predicted_status']}")
+        print(f"    missing_steps ({len(m['missing_steps'])}): {m['missing_steps']}")
+        print(f"    extra_steps   ({len(m['extra_steps'])}): {m['extra_steps']}")
 
 
 def main():
@@ -124,32 +155,28 @@ def main():
     args = parser.parse_args()
 
     print("=== Ghost Data Still Exists: Evaluation Suite ===")
-    sample_gt_path = "dataset/sample_output.csv"
-    if not os.path.exists(sample_gt_path):
-        sample_gt_path = "../../dataset/sample_output.csv"
-        
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    code_dir = os.path.abspath(os.path.join(current_dir, ".."))
+    repo_root = os.path.abspath(os.path.join(code_dir, ".."))
+
+    sample_gt_path = os.path.join(repo_root, "dataset", "sample_output.csv")
     if os.path.exists(sample_gt_path):
         gt_df = pd.read_csv(sample_gt_path)
         print(f"Loaded {len(gt_df)} sample ground truth cases from {sample_gt_path}.")
-        
-        # Self-test baseline
-        metrics = evaluate_predictions(gt_df, gt_df)
-        print("\nBaseline Self-Test Results (Ideal 100%):")
-        for k, v in metrics.items():
-            if isinstance(v, float):
-                print(f"  {k:20s}: {v*100:6.2f}%")
-            else:
-                print(f"  {k:20s}: {v}")
 
-        if args.pred and os.path.exists(args.pred):
-            pred_df = pd.read_csv(args.pred)
+        pred_path = args.pred
+        if not pred_path:
+            main_py = os.path.join(code_dir, "main.py")
+            print(f"\nRunning audit pipeline on sample dataset via {main_py} --sample...")
+            subprocess.run([sys.executable, main_py, "--sample"], check=True)
+            pred_path = os.path.join(repo_root, "sample_predictions.csv")
+
+        if os.path.exists(pred_path):
+            pred_df = pd.read_csv(pred_path)
             eval_metrics = evaluate_predictions(pred_df, gt_df)
-            print(f"\nEvaluation Results for {args.pred}:")
-            for k, v in eval_metrics.items():
-                if isinstance(v, float):
-                    print(f"  {k:20s}: {v*100:6.2f}%")
-                else:
-                    print(f"  {k:20s}: {v}")
+            _print_eval_report(pred_path, eval_metrics)
+        else:
+            print(f"Predictions file not found: {pred_path}")
     else:
         print("Sample ground truth file not found.")
         

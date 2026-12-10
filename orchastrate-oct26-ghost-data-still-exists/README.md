@@ -43,7 +43,7 @@ The blank template at `dataset/output.csv` is provided as a reference. Your fina
 
 ## Solution Architecture & Execution Guide
 
-The implemented Deletion Audit Agent is a 100% deterministic, zero-external-API, high-performance system designed to run on resource-constrained environments (≤ 8 GB RAM):
+The implemented Deletion Audit Agent combines a **deterministic symbolic rule engine** with **SHA-256 disk-cached Gemini Vision extraction** (`code/cache/vision_*.json`) for PNG console screenshots, designed to run on resource-constrained environments (≤ 8 GB RAM):
 
 1. **Multi-Lingual Intent Classifier**:
    - Accurately discriminates true deletion requests (GDPR Art. 17 right to erasure, account termination) from non-deletion regulatory inquiries (GDPR Art. 15 Subject Access Requests, Art. 16 Rectification, Art. 20 Data Portability, marketing opt-outs, and billing inquiries) across English, German, French, and Spanish.
@@ -55,8 +55,9 @@ The implemented Deletion Audit Agent is a 100% deterministic, zero-external-API,
 
 3. **Multi-Modal Evidence Extractor**:
    - **SQL Snapshots**: In-memory SQLite tables inspected with `PRAGMA table_info` to parse dynamic column schemas (`record_json`, `payload_json`, `user_id`, `email`, `status`).
-   - **Correlated Logs**: Aggregates multi-line trace contexts by `trace_id` to link subject lookups with resource IDs and deletion/marker status (`support_replica.log`, `service_events_*.log`).
-   - **JSON & Text Snapshots**: Structured parsing of customer profiles, support attachments, and handover documents.
+   - **Correlated Logs**: Aggregates multi-line trace contexts by `trace_id` to link subject lookups with resource IDs and deletion/marker status (`support_replica.log`, `service_events_*.log`, `resource_lookup_trace_*.log`).
+   - **JSON & Text Snapshots**: Structured parsing of customer profiles, nested `profile_lookups`, support attachments, and handover documents.
+   - **PNG Screenshots (Cached Gemini Vision)**: Computes SHA-256 of each image, checks `code/cache/vision_<sha256>.json`, and on cache miss calls `GEMINI_MODEL` (`gemini-3.5-flash-lite` via `.env`) with retry/backoff and graceful fallback when `GEMINI_API_KEY` is absent.
    - **Temporal Invariant**: Strictly filters evidence created at or before each case's `audit_at` cutoff timestamp; evidence created later never alters the verdict.
 
 4. **Policy & Remediation Engine**:
@@ -70,18 +71,19 @@ The implemented Deletion Audit Agent is a 100% deterministic, zero-external-API,
    ```bash
    python3 code/main.py
    ```
-   *(Executes in ~2.6 seconds, generating compliant root `output.csv`)*
+   *(Executes in ~3.32 seconds with cached Vision extraction, generating compliant root `output.csv`)*
 
 2. **Run Calibration Benchmark on Sample Dataset**:
    ```bash
    python3 code/main.py --sample
    ```
-   *(Produces `sample_predictions.csv` with 100% status accuracy and 100% field accuracy)*
+   *(Produces `sample_predictions.csv` with 100.00% status accuracy, 99.91% field accuracy, and 93.96% step F1)*
 
 3. **Run Verification & Evaluation Test Suite**:
    ```bash
-   python3 code/evaluation/main.py --pred sample_predictions.csv
+   python3 code/evaluation/main.py
    ```
+   *(Runs `code/main.py --sample`, prints overall metrics, and reports any sequence mismatches)*
 
 
 

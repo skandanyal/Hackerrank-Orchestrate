@@ -1,0 +1,69 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "usage": {
+    "input_tokens": 1333,
+    "output_tokens": 487
+  },
+  "records": [
+    {
+      "emails": [],
+      "user_ids": [
+        "user_03"
+      ],
+      "system_id": "identity_service",
+      "resource_id": "audit_record_003",
+      "state": "ACTIVE",
+      "notes": "Account closure recorded by automated workflow"
+    },
+    {
+      "emails": [],
+      "user_ids": [
+        "user_03"
+      ],
+      "system_id": "identity_service",
+      "resource_id": "audit_record_002",
+      "state": "ACTIVE",
+      "notes": "Session revoked by security system"
+    },
+    {
+      "emails": [],
+      "user_ids": [
+        "user_03"
+      ],
+      "system_id": "identity_service",
+      "resource_id": "audit_record_001",
+      "state": "ACTIVE",
+      "notes": "Recovery challenge completed by user"
+    },
+    {
+      "emails": [],
+      "user_ids": [
+        "user_03"
+      ],
+      "system_id": "identity_service",
+      "resource_id": "audit_record_006",
+      "state": "ACTIVE",
+      "notes": "Email change confirmed by user"
+    },
+    {
+      "emails": [],
+      "user_ids": [
+        "user_03"
+      ],
+      "system_id": "identity_service",
+      "resource_id": "audit_record_005",
+      "state": "ACTIVE",
+      "notes": "Login from new device by user"
+    },
+    {
+      "emails": [],
+      "user_ids": [
+        "user_03"
+      ],
+      "system_id": "identity_service",
+      "resource_id": "audit_record_004",
+      "state": "ACTIVE",
+      "notes": "Password changed by user"
+    }
+  ]
+}

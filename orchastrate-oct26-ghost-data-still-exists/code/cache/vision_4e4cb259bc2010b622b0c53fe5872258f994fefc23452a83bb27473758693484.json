@@ -1,0 +1,21 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "usage": {
+    "input_tokens": 1307,
+    "output_tokens": 117
+  },
+  "records": [
+    {
+      "emails": [
+        "darwish.omar@icloud.com"
+      ],
+      "user_ids": [
+        "user_20"
+      ],
+      "system_id": "analytics_platform",
+      "resource_id": "user_20",
+      "state": "ACTIVE",
+      "notes": "User analytics profile for Omar Darwish showing active sessions, orders, events, and profile attributes."
+    }
+  ]
+}

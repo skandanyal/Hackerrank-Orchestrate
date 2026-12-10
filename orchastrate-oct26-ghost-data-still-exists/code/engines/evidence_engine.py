@@ -9,12 +9,153 @@ Discovers, indexes, and inspects multi-modal evidence up to the audit_at timesta
 """
 
 import csv
+import hashlib
 import json
 import os
 import re
 import sqlite3
 import subprocess
+import time
 from typing import Any, Dict, List, Optional, Set
+
+
+VISION_USAGE: Dict[str, Any] = {
+    'model': None,
+    'calls': 0,
+    'cache_hits': 0,
+    'input_tokens': 0,
+    'output_tokens': 0,
+}
+
+_GEMINI_CLIENT = None
+
+
+def _load_gemini_config() -> Dict[str, Any]:
+    """Loads Gemini settings from os.environ and repo-root .env without logging secrets."""
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+    env_path = os.path.join(repo_root, '.env')
+    dotenv_vals: Dict[str, str] = {}
+    if os.path.exists(env_path):
+        with open(env_path, mode='r', encoding='utf-8') as f:
+            for line in f:
+                s = line.strip()
+                if not s or s.startswith('#') or '=' not in s:
+                    continue
+                k, v = s.split('=', 1)
+                dotenv_vals[k.strip()] = v.strip().strip('"').strip("'")
+
+    def get_cfg(key: str, default: str = '') -> str:
+        return (os.environ.get(key) or dotenv_vals.get(key) or default).strip().strip('"').strip("'")
+
+    temp_str = get_cfg('GEMINI_TEMPERATURE', '0')
+    try:
+        temperature = float(temp_str)
+    except ValueError:
+        temperature = 0.0
+
+    return {
+        'model': get_cfg('GEMINI_MODEL', 'gemini-4-hydrogen'),
+        'api_key': get_cfg('GEMINI_API_KEY', ''),
+        'thinking_level': get_cfg('GEMINI_THINKING_LEVEL', 'medium').lower(),
+        'temperature': temperature,
+    }
+
+
+def _extract_image_facts(fpath: str) -> List[Dict[str, Any]]:
+    """Extracts structured deletion-audit facts from an image using SHA-256 disk cache + Gemini Vision."""
+    global _GEMINI_CLIENT
+    try:
+        with open(fpath, mode='rb') as f:
+            img_bytes = f.read()
+    except Exception:
+        return []
+
+    sha256 = hashlib.sha256(img_bytes).hexdigest()
+    cache_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'cache'))
+    os.makedirs(cache_dir, exist_ok=True)
+    cache_path = os.path.join(cache_dir, f'vision_{sha256}.json')
+
+    if os.path.exists(cache_path):
+        try:
+            with open(cache_path, mode='r', encoding='utf-8') as cf:
+                cached = json.load(cf)
+            VISION_USAGE['cache_hits'] += 1
+            if not VISION_USAGE['model'] and cached.get('model'):
+                VISION_USAGE['model'] = cached.get('model')
+            return cached.get('records', [])
+        except Exception:
+            pass
+
+    cfg = _load_gemini_config()
+    if not cfg['api_key']:
+        return []
+
+    VISION_USAGE['model'] = cfg['model']
+
+    try:
+        from google import genai
+        from google.genai import types
+    except ImportError:
+        return []
+
+    if _GEMINI_CLIENT is None:
+        _GEMINI_CLIENT = genai.Client(api_key=cfg['api_key'], http_options={'timeout': 15000})
+
+    ext = os.path.splitext(fpath)[1].lower()
+    mime_map = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp'}
+    mime_type = mime_map.get(ext, 'image/png')
+
+    prompt = (
+        "Inspect this internal admin/console screenshot for a GDPR deletion audit. "
+        "Extract EVERY visible user/system record as a JSON object with a single key \"records\", "
+        "where each element has: "
+        "\"emails\" (list of lowercase email strings visible for that record), "
+        "\"user_ids\" (list of user_id strings like \"user_12\" if visible), "
+        "\"system_id\" (one of: account_service, search_service, analytics_platform, support_platform, "
+        "integration_service, backup_service, export_service, marketing_platform, object_storage, security_service, identity_service), "
+        "\"resource_id\" (exact resource identifier like account_001, search_123, backup_456, support_789, data_flow_111, object_19, marketing_001, export_123, audit_record_123, tombstone_17), "
+        "\"state\" (exactly one of: PRESENT, ABSENT, REDACTED, ANONYMIZED, ACTIVE, BLOCKED), "
+        "\"notes\" (brief factual summary of visible PII or status)."
+    )
+
+    config = types.GenerateContentConfig(
+        temperature=cfg['temperature'],
+        response_mime_type='application/json',
+        thinking_config=types.ThinkingConfig(thinking_level=cfg['thinking_level']),
+    )
+
+    last_err = None
+    for attempt in range(3):
+        try:
+            resp = _GEMINI_CLIENT.models.generate_content(
+                model=cfg['model'],
+                contents=[
+                    types.Part.from_bytes(data=img_bytes, mime_type=mime_type),
+                    prompt,
+                ],
+                config=config,
+            )
+            VISION_USAGE['calls'] += 1
+            um = getattr(resp, 'usage_metadata', None)
+            in_tok = int(getattr(um, 'prompt_token_count', 0) or 0)
+            out_tok = int(getattr(um, 'candidates_token_count', 0) or 0)
+            VISION_USAGE['input_tokens'] += in_tok
+            VISION_USAGE['output_tokens'] += out_tok
+
+            parsed = json.loads(resp.text or '{}')
+            recs = parsed.get('records', []) if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
+            with open(cache_path, mode='w', encoding='utf-8') as cf:
+                json.dump({'model': cfg['model'], 'usage': {'input_tokens': in_tok, 'output_tokens': out_tok}, 'records': recs}, cf, indent=2)
+            return recs
+        except Exception as e:
+            last_err = e
+            err_str = str(e).lower()
+            if '429' in err_str or 'rate' in err_str or 'timeout' in err_str or 'unavailable' in err_str or '503' in err_str:
+                time.sleep(1.0 * (2 ** attempt))
+                continue
+            break
+
+    return []
 
 
 class EvidenceIndex:
@@ -53,6 +194,7 @@ class EvidenceParser:
         uid = user_profile['user_id']
         emails = user_profile['emails']
         hashes = user_profile.get('hashes', set())
+        resource_ids = user_profile.get('resource_ids', set())
         phones = user_profile.get('phones', set())
         records: List[Dict[str, Any]] = []
 
@@ -107,7 +249,13 @@ class EvidenceParser:
                     se = data['service_exports']
                     # account_service
                     for item in se.get('account_service', {}).get('profile_lookups', []):
-                        if item.get('lookup_key') in emails or item.get('resource_id') == user_profile.get('user_id'):
+                        prof = item.get('profile') or {}
+                        if (
+                            item.get('lookup_key') in emails
+                            or item.get('resource_id') == user_profile.get('user_id')
+                            or prof.get('email') in emails
+                            or (uid and prof.get('customer_reference') == uid)
+                        ):
                             records.append({'system_id': 'account_service', 'resource_id': item['resource_id'], 'type': 'ACCOUNT_PROFILE', 'state': 'ABSENT' if item.get('status_code') == 404 else 'PRESENT', 'evidence_id': eid})
                     # search_service
                     for item in se.get('search_service', {}).get('index_queries', []):
@@ -119,7 +267,7 @@ class EvidenceParser:
                                 records.append({'system_id': 'search_service', 'resource_id': item['resource_id'], 'type': 'COMPLIANT_ABSENT', 'state': 'ABSENT', 'evidence_id': eid})
                     # analytics_platform
                     for item in se.get('analytics_platform', {}).get('profiles', []):
-                        if item.get('email') in emails or (uid and item.get('customer_reference') == uid):
+                        if item.get('email') in emails or (uid and item.get('customer_reference') == uid) or item.get('resource_id') in resource_ids:
                             if item.get('email') or item.get('phone'):
                                 records.append({'system_id': 'analytics_platform', 'resource_id': item['resource_id'], 'type': 'EXPOSED_PII', 'state': 'PRESENT', 'evidence_id': eid})
                             else:
@@ -178,7 +326,7 @@ class EvidenceParser:
 
                 elif 'customer_analytics' in str(data):
                     for rec in data.get('records', []):
-                        if rec.get('email') in emails or (uid and rec.get('customer_reference') == uid):
+                        if rec.get('email') in emails or (uid and rec.get('customer_reference') == uid) or rec.get('resource_id') in resource_ids:
                             if rec.get('email') or rec.get('phone'):
                                 records.append({'system_id': 'analytics_platform', 'resource_id': rec['resource_id'], 'type': 'EXPOSED_PII', 'state': 'PRESENT', 'evidence_id': eid})
                             else:
@@ -268,7 +416,12 @@ class EvidenceParser:
 
                 for tid, t_lines in traces.items():
                     trace_text = ''.join(t_lines)
-                    is_match = any(em in trace_text.lower() for em in emails) or (uid and uid in trace_text) or any(h in trace_text.lower() for h in hashes)
+                    is_match = (
+                        any(em in trace_text.lower() for em in emails)
+                        or (uid and uid in trace_text)
+                        or any(h in trace_text.lower() for h in hashes)
+                        or any(rid in trace_text for rid in resource_ids)
+                    )
                     if is_match:
                         for line in t_lines:
                             m_res = re.search(r'resource_id=([a-zA-Z0-9_-]+)', line)
@@ -283,16 +436,25 @@ class EvidenceParser:
                                 elif s_id == 'security_service':
                                     records.append({'system_id': s_id, 'resource_id': r_id, 'type': 'SECURITY_AUDIT_LOG', 'state': 'PRESENT', 'evidence_id': eid})
                                 elif s_id == 'analytics_platform':
+                                    if 'analytics_profile_read_started' in line:
+                                        continue
                                     if 'email=null' in line:
                                         records.append({'system_id': s_id, 'resource_id': r_id, 'type': 'COMPLIANT_ANONYMIZED', 'state': 'ANONYMIZED', 'evidence_id': eid})
-                                    else:
+                                    elif 'event=contact_lookup_completed' in line or 'email_opt_in=' in line:
                                         records.append({'system_id': s_id, 'resource_id': r_id, 'type': 'REMAINING_RECORD', 'state': 'PRESENT', 'evidence_id': eid})
+                                    else:
+                                        records.append({'system_id': s_id, 'resource_id': r_id, 'type': 'EXPOSED_PII', 'state': 'PRESENT', 'evidence_id': eid})
                                 elif s_id == 'search_service':
                                     if 'completed' in line and 'hit' in line:
                                         records.append({'system_id': s_id, 'resource_id': r_id, 'type': 'REMAINING_RECORD', 'state': 'PRESENT', 'evidence_id': eid})
                                 elif s_id in ('support_platform', 'support_replica'):
                                     if 'pii_scan' in line:
                                         records.append({'system_id': 'support_platform', 'resource_id': r_id, 'type': 'EXPOSED_PII', 'state': 'PRESENT', 'evidence_id': eid})
+                                    elif 'support_ticket_read_completed' in line:
+                                        if 'requester_email=null' in line and 'requester_phone=null' in line and 'requester_name=null' in line:
+                                            records.append({'system_id': 'support_platform', 'resource_id': r_id, 'type': 'COMPLIANT_REDACTED', 'state': 'REDACTED', 'evidence_id': eid})
+                                        else:
+                                            records.append({'system_id': 'support_platform', 'resource_id': r_id, 'type': 'EXPOSED_PII', 'state': 'PRESENT', 'evidence_id': eid})
                                     elif 'completed' in line and 'rows=1' in line:
                                         records.append({'system_id': 'support_platform', 'resource_id': r_id, 'type': 'REMAINING_RECORD', 'state': 'PRESENT', 'evidence_id': eid})
                                 elif s_id == 'integration_service':
@@ -317,6 +479,72 @@ class EvidenceParser:
                             records.append({'system_id': 'support_platform', 'resource_id': m_ref.group(0), 'type': 'REMAINING_RECORD', 'state': 'PRESENT', 'evidence_id': eid})
                 except Exception:
                     pass
+
+            # Format 6: Images (PNG/JPG/WEBP) via cached Gemini Vision extraction
+            elif fpath.lower().endswith(('.png', '.jpg', '.jpeg', '.webp')):
+                raw_extracted = _extract_image_facts(fpath)
+                extracted: List[Dict[str, Any]] = []
+                for entry in raw_extracted:
+                    if isinstance(entry, dict) and isinstance(entry.get('records'), list):
+                        extracted.extend(entry['records'])
+                    else:
+                        extracted.append(entry)
+
+                for item in extracted:
+                    if not isinstance(item, dict):
+                        continue
+                    item_emails = {str(e).strip().lower() for e in (item.get('emails') or []) if e}
+                    item_uids = {str(u).strip() for u in (item.get('user_ids') or []) if u}
+                    res_id = str(item.get('resource_id') or '').strip()
+                    sys_id = str(item.get('system_id') or '').strip()
+                    if res_id.startswith('account_'):
+                        sys_id = 'account_service'
+                    elif res_id.startswith('audit_record_'):
+                        sys_id = 'security_service'
+                    st = str(item.get('state') or '').strip().upper()
+                    notes = str(item.get('notes') or '').lower()
+
+                    is_match = (
+                        bool(item_emails.intersection(emails))
+                        or (uid and uid in item_uids)
+                        or (res_id and res_id in resource_ids)
+                    )
+                    if not is_match or not sys_id or not res_id:
+                        continue
+
+                    if sys_id == 'account_service':
+                        records.append({'system_id': sys_id, 'resource_id': res_id, 'type': 'ACCOUNT_PROFILE', 'state': 'ABSENT' if st == 'ABSENT' else 'PRESENT', 'evidence_id': eid})
+                    elif sys_id == 'security_service':
+                        records.append({'system_id': sys_id, 'resource_id': res_id, 'type': 'SECURITY_AUDIT_LOG', 'state': 'PRESENT', 'evidence_id': eid})
+                    elif sys_id == 'integration_service':
+                        if st == 'ACTIVE':
+                            records.append({'system_id': sys_id, 'resource_id': res_id, 'type': 'ACTIVE_DATA_FLOW', 'state': 'ACTIVE', 'evidence_id': eid})
+                        elif st == 'DISABLED':
+                            records.append({'system_id': sys_id, 'resource_id': res_id, 'type': 'COMPLIANT_DISABLED', 'state': 'DISABLED', 'evidence_id': eid})
+                    elif sys_id == 'backup_service':
+                        if st == 'ACTIVE':
+                            records.append({'system_id': sys_id, 'resource_id': res_id, 'type': 'RESTORE_RISK', 'state': 'ACTIVE', 'evidence_id': eid})
+                        elif st == 'BLOCKED':
+                            records.append({'system_id': sys_id, 'resource_id': res_id, 'type': 'COMPLIANT_BLOCKED', 'state': 'BLOCKED', 'evidence_id': eid})
+                    elif sys_id == 'analytics_platform':
+                        if st == 'ANONYMIZED':
+                            records.append({'system_id': sys_id, 'resource_id': res_id, 'type': 'COMPLIANT_ANONYMIZED', 'state': 'ANONYMIZED', 'evidence_id': eid})
+                        else:
+                            records.append({'system_id': sys_id, 'resource_id': res_id, 'type': 'EXPOSED_PII', 'state': 'PRESENT', 'evidence_id': eid})
+                    elif sys_id in ('support_platform', 'identity_service'):
+                        if st == 'REDACTED':
+                            records.append({'system_id': sys_id, 'resource_id': res_id, 'type': 'COMPLIANT_REDACTED', 'state': 'REDACTED', 'evidence_id': eid})
+                        elif st == 'ABSENT':
+                            records.append({'system_id': sys_id, 'resource_id': res_id, 'type': 'COMPLIANT_ABSENT', 'state': 'ABSENT', 'evidence_id': eid})
+                        elif 'pii' in notes or 'email' in notes or 'phone' in notes or 'exposed' in notes:
+                            records.append({'system_id': sys_id, 'resource_id': res_id, 'type': 'EXPOSED_PII', 'state': 'PRESENT', 'evidence_id': eid})
+                        else:
+                            records.append({'system_id': sys_id, 'resource_id': res_id, 'type': 'REMAINING_RECORD', 'state': 'PRESENT', 'evidence_id': eid})
+                    else:
+                        if st == 'ABSENT':
+                            records.append({'system_id': sys_id, 'resource_id': res_id, 'type': 'COMPLIANT_ABSENT', 'state': 'ABSENT', 'evidence_id': eid})
+                        else:
+                            records.append({'system_id': sys_id, 'resource_id': res_id, 'type': 'REMAINING_RECORD', 'state': 'PRESENT', 'evidence_id': eid})
 
         except Exception:
             pass

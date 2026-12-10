@@ -1,0 +1,35 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "usage": {
+    "input_tokens": 1333,
+    "output_tokens": 233
+  },
+  "records": [
+    {
+      "records": [
+        {
+          "emails": [
+            "g.silva76@gmail.com"
+          ],
+          "user_ids": [
+            "user_13"
+          ],
+          "system_id": "search_service",
+          "resource_id": "search_428",
+          "state": "PRESENT",
+          "notes": "Search index document for Gabriel Silva with email g.silva76@gmail.com and user reference user_13."
+        },
+        {
+          "emails": [
+            "g.silva76@gmail.com"
+          ],
+          "user_ids": [],
+          "system_id": "search_service",
+          "resource_id": "search_1874",
+          "state": "PRESENT",
+          "notes": "Search index document with email g.silva76@gmail.com, missing display name and customer reference."
+        }
+      ]
+    }
+  ]
+}

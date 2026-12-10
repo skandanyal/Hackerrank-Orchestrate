@@ -1,0 +1,49 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "usage": {
+    "input_tokens": 1333,
+    "output_tokens": 426
+  },
+  "records": [
+    {
+      "emails": [
+        "marcus.lee@northstar.shop"
+      ],
+      "user_ids": [],
+      "system_id": "export_service",
+      "resource_id": "export_1261",
+      "state": "PRESENT",
+      "notes": "Export ID export_1261, filename customer_export_1261.zip, status Collecting"
+    },
+    {
+      "emails": [
+        "ingrid.dahl@outlook.com"
+      ],
+      "user_ids": [],
+      "system_id": "export_service",
+      "resource_id": "export_1260",
+      "state": "PRESENT",
+      "notes": "Export ID export_1260, filename customer_export_1260.zip, status Ready, owner ingrid.dahl@outlook.com"
+    },
+    {
+      "emails": [
+        "sara.kim@northstar.shop"
+      ],
+      "user_ids": [],
+      "system_id": "export_service",
+      "resource_id": "export_1259",
+      "state": "PRESENT",
+      "notes": "Export ID export_1259, filename customer_export_1259.zip, status Packaging"
+    },
+    {
+      "emails": [
+        "daniel.park@northstar.shop"
+      ],
+      "user_ids": [],
+      "system_id": "export_service",
+      "resource_id": "export_1258",
+      "state": "PRESENT",
+      "notes": "Export ID export_1258, filename customer_export_1258.zip, status Ready"
+    }
+  ]
+}

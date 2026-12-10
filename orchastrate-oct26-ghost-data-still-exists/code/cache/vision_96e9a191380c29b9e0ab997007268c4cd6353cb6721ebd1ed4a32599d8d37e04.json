@@ -1,0 +1,73 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "usage": {
+    "input_tokens": 1307,
+    "output_tokens": 684
+  },
+  "records": [
+    {
+      "emails": [],
+      "user_ids": [],
+      "system_id": "object_storage",
+      "resource_id": "object_19",
+      "state": "ACTIVE",
+      "notes": "delivery_confirmation_19.pdf file, standard storage class, version v3, uploaded by support-service"
+    },
+    {
+      "emails": [],
+      "user_ids": [],
+      "system_id": "object_storage",
+      "resource_id": "object_20",
+      "state": "ACTIVE",
+      "notes": "delivery_confirmation_20.pdf file, standard storage class, version v1"
+    },
+    {
+      "emails": [],
+      "user_ids": [],
+      "system_id": "object_storage",
+      "resource_id": "object_4821",
+      "state": "ACTIVE",
+      "notes": "return_label_4821.pdf file, standard storage class, version v1"
+    },
+    {
+      "emails": [],
+      "user_ids": [],
+      "system_id": "object_storage",
+      "resource_id": "object_4876",
+      "state": "ACTIVE",
+      "notes": "return_label_4876.pdf file, standard storage class, version v2"
+    },
+    {
+      "emails": [],
+      "user_ids": [],
+      "system_id": "object_storage",
+      "resource_id": "object_10493",
+      "state": "ACTIVE",
+      "notes": "invoice_NS-10493.pdf file, standard storage class, version v1"
+    },
+    {
+      "emails": [],
+      "user_ids": [],
+      "system_id": "object_storage",
+      "resource_id": "object_7713",
+      "state": "ACTIVE",
+      "notes": "parcel_damage_7713.jpg file, standard storage class, version v1"
+    },
+    {
+      "emails": [],
+      "user_ids": [],
+      "system_id": "object_storage",
+      "resource_id": "object_2026_02_10",
+      "state": "ACTIVE",
+      "notes": "customer_export_2026-02-10.zip file, standard storage class, version v1"
+    },
+    {
+      "emails": [],
+      "user_ids": [],
+      "system_id": "object_storage",
+      "resource_id": "object_2026_02_12",
+      "state": "ACTIVE",
+      "notes": "customer_export_2026-02-12.zip file, standard storage class, version v1"
+    }
+  ]
+}

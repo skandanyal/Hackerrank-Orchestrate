@@ -1,0 +1,49 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "usage": {
+    "input_tokens": 1307,
+    "output_tokens": 409
+  },
+  "records": [
+    {
+      "emails": [
+        "bluepeakco@outlook.com"
+      ],
+      "user_ids": [],
+      "system_id": "backup_service",
+      "resource_id": "backup_9291",
+      "state": "ACTIVE",
+      "notes": "Archive backup_9291 for bluepeakco@outlook.com in ap-southeast-1"
+    },
+    {
+      "emails": [
+        "miller.logistics@company.com"
+      ],
+      "user_ids": [],
+      "system_id": "backup_service",
+      "resource_id": "backup_9288",
+      "state": "ACTIVE",
+      "notes": "Archive backup_9288 for miller.logistics@company.com in us-west-2"
+    },
+    {
+      "emails": [
+        "areed1433@gmail.com"
+      ],
+      "user_ids": [],
+      "system_id": "backup_service",
+      "resource_id": "backup_9287",
+      "state": "ACTIVE",
+      "notes": "Archive backup_9287 for areed1433@gmail.com in eu-west-1"
+    },
+    {
+      "emails": [
+        "summit-retail@company.com"
+      ],
+      "user_ids": [],
+      "system_id": "backup_service",
+      "resource_id": "backup_9286",
+      "state": "ACTIVE",
+      "notes": "Archive backup_9286 for summit-retail@company.com in us-east-1"
+    }
+  ]
+}
