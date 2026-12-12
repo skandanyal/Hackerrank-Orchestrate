@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,6 +39,8 @@ class LLMClient:
         token_log_path: Path = DEFAULT_LOG_PATH,
         env_path: Path | None = None,
         mock_fn: Callable[[str, Path | None], tuple[dict[str, Any], int, int]] | None = None,
+        max_rpm: float | None = None,
+        max_retries: int = 6,
     ) -> None:
         if env_path is not None:
             load_dotenv(env_path, override=False)
@@ -50,7 +53,46 @@ class LLMClient:
         self._api_key = os.getenv("GEMINI_API_KEY", "")
         self.token_log_path = Path(token_log_path)
         self.mock_fn = mock_fn
+        self.max_rpm = float(max_rpm if max_rpm is not None else os.getenv("GEMINI_MAX_RPM", "10"))
+        self.max_retries = max_retries
+        self._last_call_ts: float = 0.0
         self._genai_client: Any = None
+
+    def _throttle(self) -> None:
+        if self.max_rpm <= 0:
+            return
+        min_interval = 60.0 / self.max_rpm
+        elapsed = time.monotonic() - self._last_call_ts
+        if self._last_call_ts > 0 and elapsed < min_interval:
+            time.sleep(min_interval - elapsed)
+        self._last_call_ts = time.monotonic()
+
+    @staticmethod
+    def _is_retryable_error(exc: Exception) -> bool:
+        code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+        if code in {429, 500, 502, 503, 504}:
+            return True
+        msg = str(exc).upper()
+        return any(tok in msg for tok in ("429", "RESOURCE_EXHAUSTED", "RATE LIMIT", "500", "502", "503", "504"))
+
+    @staticmethod
+    def _extract_retry_delay(exc: Exception, attempt: int) -> float:
+        msg = str(exc)
+        m = re.search(r"(?:retryDelay|retry in)\D*(\d+(?:\.\d+)?)\s*s?", msg, re.IGNORECASE)
+        if m:
+            return min(90.0, float(m.group(1)) + 1.0)
+        return min(60.0, 2.0 * (2**attempt))
+
+    def _call_with_retry(self, fn: Callable[[], Any]) -> Any:
+        for attempt in range(self.max_retries + 1):
+            self._throttle()
+            try:
+                return fn()
+            except Exception as exc:
+                if attempt >= self.max_retries or not self._is_retryable_error(exc):
+                    raise
+                delay = self._extract_retry_delay(exc, attempt)
+                time.sleep(delay)
 
     def _get_client(self) -> Any:
         if self._genai_client is None:
@@ -144,10 +186,12 @@ class LLMClient:
             temperature=self.temperature,
             response_mime_type="application/json",
         )
-        response = client.models.generate_content(
-            model=self.model,
-            contents=contents,
-            config=config,
+        response = self._call_with_retry(
+            lambda: client.models.generate_content(
+                model=self.model,
+                contents=contents,
+                config=config,
+            )
         )
         if uploaded_file is not None:
             try:

@@ -50,6 +50,8 @@ def run_pipeline(
     output_csv: Path,
     limit: int | None = None,
     dry_run: bool = False,
+    resume: bool = False,
+    rpm: float = 10.0,
     dataset_dir: Path = DEFAULT_DATASET_DIR,
     cache_path: Path = DEFAULT_CACHE_PATH,
     traces_dir: Path = CODE_DIR / "traces" / "cases",
@@ -60,7 +62,7 @@ def run_pipeline(
     if limit is not None and limit > 0:
         requests = requests[:limit]
 
-    llm_client = LLMClient()
+    llm_client = LLMClient(max_rpm=rpm)
     creatives_cache = load_cache(cache_path)
     traces_dir.mkdir(parents=True, exist_ok=True)
     output_csv.parent.mkdir(parents=True, exist_ok=True)
@@ -69,6 +71,13 @@ def run_pipeline(
 
     for req in requests:
         case_id = req["case_id"]
+        trace_file = traces_dir / f"{case_id}.json"
+        if resume and trace_file.exists():
+            trace_data = json.loads(trace_file.read_text(encoding="utf-8"))
+            if "verified_output" in trace_data:
+                verified_rows.append(trace_data["verified_output"])
+                continue
+
         evidence = retrieve_case_evidence(req, dataset_dir=dataset_dir)
 
         ad_ids = sorted(
@@ -143,6 +152,8 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=REPO_ROOT / "output.csv")
     parser.add_argument("--limit", type=int, default=None, help="Process only the first N requests.")
     parser.add_argument("--dry-run", action="store_true", help="Run without calling external model APIs.")
+    parser.add_argument("--resume", action="store_true", help="Skip cases already saved in code/traces/cases/<case_id>.json.")
+    parser.add_argument("--rpm", type=float, default=10.0, help="Max requests per minute for live API calls (default 10).")
     args = parser.parse_args()
 
     rows = run_pipeline(
@@ -150,6 +161,8 @@ def main() -> None:
         output_csv=args.output,
         limit=args.limit,
         dry_run=args.dry_run,
+        resume=args.resume,
+        rpm=args.rpm,
     )
     print(f"Wrote {len(rows)} rows to {args.output}")
 
