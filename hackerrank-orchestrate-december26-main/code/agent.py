@@ -56,44 +56,59 @@ def _compact_pair(pair: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _build_dry_run_plan(request_row: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
-    """Deterministic fallback plan used only in --dry-run mode."""
+def _compute_recommended_allocations(evidence: dict[str, Any]) -> tuple[list[dict[str, Any]], float]:
+    """Deterministically compute best-per-scope allocations sized to effective_spend_cap_usd."""
     budget = float(evidence.get("budget_usd") or 0.0)
     objective = evidence["objective"]
-    eligible_pairs = [
+    candidates = [
         p
         for p in evidence.get("campaign_pairs", [])
         if p.get("eligible")
         and p.get("ad_source") == "campaign"
         and p["primary"]["status"] == "confirmed"
         and p["primary"]["value"] is not None
-        and p["secondary"]["meets_limit"] is not False
+        and p["secondary"]["status"] == "confirmed"
+        and p["secondary"]["meets_limit"] is True
         and (p["effective_spend_cap_usd"] is None or p["effective_spend_cap_usd"] > 0)
     ]
 
-    if objective == "cost_per_outcome":
-        eligible_pairs.sort(key=lambda p: (p["primary"]["value"], p["scope_id"], p["ad_id"]))
-    else:
-        eligible_pairs.sort(key=lambda p: (-p["primary"]["value"], p["scope_id"], p["ad_id"]))
+    def _sort_key(p: dict[str, Any]) -> tuple[float, str, str]:
+        val = float(p["primary"]["value"])
+        return (val if objective == "cost_per_outcome" else -val, p["scope_id"], p["ad_id"])
 
-    allocs = []
+    # Pick the single best confirmed, limit-passing ad per eligible scope
+    best_by_scope: dict[str, dict[str, Any]] = {}
+    for p in sorted(candidates, key=_sort_key):
+        if p["scope_id"] not in best_by_scope:
+            best_by_scope[p["scope_id"]] = p
+
+    winners = sorted(best_by_scope.values(), key=_sort_key)
+    allocs: list[dict[str, Any]] = []
     remaining = budget
-    for p in eligible_pairs:
+    for p in winners:
         if remaining <= 0:
             break
-        if p["secondary"]["meets_limit"] is not True:
-            continue
         cap = p["effective_spend_cap_usd"]
         amt = remaining if cap is None else min(remaining, float(cap))
         if amt > 0:
+            rounded_amt = round(amt, 2)
             allocs.append(
                 {
                     "ad_variant_id": p["ad_id"],
                     "scope": {"scope_id": p["scope_id"]},
-                    "allocation_usd": round(amt, 2),
+                    "allocation_usd": int(rounded_amt) if rounded_amt.is_integer() else rounded_amt,
                 }
             )
             remaining = round(remaining - amt, 2)
+
+    return allocs, round(remaining, 2)
+
+
+def _build_dry_run_plan(request_row: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
+    """Deterministic fallback plan used only in --dry-run mode."""
+    budget = float(evidence.get("budget_usd") or 0.0)
+    objective = evidence["objective"]
+    allocs, remaining = _compute_recommended_allocations(evidence)
 
     decision_metrics = [
         {
@@ -141,6 +156,7 @@ def _build_agent_prompt(
         "question": request_row.get("question", ""),
         "campaign_brief": evidence["campaign_brief"]["content"] if evidence.get("campaign_brief") else "",
         "campaign_pairs": [_compact_pair(p) for p in evidence.get("campaign_pairs", [])],
+        "recommended_allocations": _compute_recommended_allocations(evidence)[0],
         "peer_pairs": [_compact_pair(p) for p in evidence.get("peer_pairs", [])],
         "ab_tests": evidence.get("ab_tests", []),
         "video_segment_metrics": _format_video_segments(evidence.get("video_segment_metrics", [])),
@@ -162,8 +178,10 @@ CRITICAL RULES:
    - "rationale": concise 1-3 sentence explanation of the plan, secondary limit checks, and any pending/unallocated funds.
 
 2. STRICT INVARIANTS:
+   - NEVER confuse historical `spend_usd` with `allocation_usd`. `spend_usd` is past spend; size new allocations up to `min(remaining_budget, effective_spend_cap_usd)` (use `recommended_allocations` as the baseline unless the question explicitly requires a different split).
+   - Only select eligible campaign placements that are `confirmed` and pass the secondary metric limit (`meets_limit == true`). Do NOT dump leftover budget onto inferior, pending, or unsupported ads just to reach $0 unallocated.
+   - If one ad in an eligible scope is `confirmed` and passes the secondary limit while another variant is `pending`, fund the confirmed winner up to its cap.
    - NEVER fund peer ads (ad_source == "peer") or ineligible scopes (eligible == false) or exceed effective_spend_cap_usd.
-   - NEVER fund placements whose secondary metric fails the limit (meets_limit == false). Leave unsupported spending in unallocated_budget_usd.
    - NEVER subtract proposed A/B test costs from unallocated_budget_usd; unallocated_budget_usd is computed from rollout allocations alone.
    - Handle objectives properly:
      * cost_per_outcome: minimize USD per outcome.
