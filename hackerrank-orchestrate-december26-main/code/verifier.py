@@ -68,6 +68,13 @@ def verify_and_repair_plan(
     pair_by_key: dict[tuple[str, str], dict[str, Any]] = {
         (p["ad_id"], p["scope_id"]): p for p in evidence.get("campaign_pairs", [])
     }
+    has_confirmed_passing = any(
+        p.get("eligible")
+        and p.get("ad_source") == "campaign"
+        and p.get("secondary", {}).get("meets_limit") is True
+        and (p.get("effective_spend_cap_usd") is None or p.get("effective_spend_cap_usd") > 0)
+        for p in evidence.get("campaign_pairs", [])
+    )
 
     # 1. Validate & repair allocations_json
     valid_allocs: list[dict[str, Any]] = []
@@ -98,10 +105,13 @@ def verify_and_repair_plan(
             errors.append(f"Dropped allocation {key}: ineligible scope or non-campaign ad_source")
             continue
 
-        # Enforce secondary limit if confirmed failing
+        # Enforce secondary limit if confirmed failing, or pending when confirmed passing alternatives exist
         sec = pair.get("secondary", {})
         if sec.get("meets_limit") is False:
             errors.append(f"Dropped allocation {key}: secondary metric failed limit")
+            continue
+        if sec.get("meets_limit") is None and has_confirmed_passing:
+            repairs.append(f"Dropped allocation {key}: secondary metric pending/unavailable while confirmed passing options exist")
             continue
 
         try:
@@ -172,6 +182,21 @@ def verify_and_repair_plan(
         if normalized_meets is not secondary.get("meets_limit"):
             repairs.append("Normalized secondary meets_limit to bool/None")
         secondary["meets_limit"] = normalized_meets
+
+        # Deterministically sync primary/secondary values and statuses against evidence
+        ev_pair = pair_by_key.get((str(ad_id), str(scope_id)))
+        if ev_pair is not None:
+            if primary.get("status") != ev_pair["primary"]["status"] or primary.get("value") != ev_pair["primary"]["value"]:
+                m["primary"] = dict(ev_pair["primary"])
+                repairs.append(f"Synced primary metric for {(ad_id, scope_id)} to deterministic evidence")
+            if (
+                secondary.get("status") != ev_pair["secondary"]["status"]
+                or secondary.get("value") != ev_pair["secondary"]["value"]
+                or secondary.get("meets_limit") != ev_pair["secondary"]["meets_limit"]
+            ):
+                m["secondary"] = dict(ev_pair["secondary"])
+                repairs.append(f"Synced secondary metric for {(ad_id, scope_id)} to deterministic evidence")
+
         valid_metrics.append(m)
 
     # Fallback: if LLM omitted decision_metrics_json, populate deterministically from campaign_pairs
