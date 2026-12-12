@@ -94,6 +94,21 @@ class LLMClient:
                 delay = self._extract_retry_delay(exc, attempt)
                 time.sleep(delay)
 
+    @staticmethod
+    def _parse_json_response(text: str) -> dict[str, Any]:
+        cleaned = (text or "").strip()
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+            cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+        try:
+            return json.loads(cleaned)
+        except json.JSONDecodeError:
+            start = cleaned.find("{")
+            end = cleaned.rfind("}")
+            if start != -1 and end > start:
+                return json.loads(cleaned[start : end + 1])
+            raise
+
     def _get_client(self) -> Any:
         if self._genai_client is None:
             if not self._api_key:
@@ -186,28 +201,37 @@ class LLMClient:
             temperature=self.temperature,
             response_mime_type="application/json",
         )
-        response = self._call_with_retry(
-            lambda: client.models.generate_content(
-                model=self.model,
-                contents=contents,
-                config=config,
-            )
-        )
-        if uploaded_file is not None:
-            try:
-                client.files.delete(name=uploaded_file.name)
-            except Exception:
-                pass
-
-        meta = getattr(response, "usage_metadata", None)
-        in_tok = int(getattr(meta, "prompt_token_count", 0) or 0)
-        out_tok = int(getattr(meta, "candidates_token_count", 0) or 0)
-        usage = self.log_usage(
-            case_id=case_id,
-            ad_id=ad_id,
-            input_tokens=in_tok,
-            output_tokens=out_tok,
-            cache_hit=False,
-        )
-        payload = json.loads(response.text)
-        return payload, usage
+        try:
+            last_exc: Exception | None = None
+            for json_attempt in range(3):
+                response = self._call_with_retry(
+                    lambda: client.models.generate_content(
+                        model=self.model,
+                        contents=contents,
+                        config=config,
+                    )
+                )
+                meta = getattr(response, "usage_metadata", None)
+                in_tok = int(getattr(meta, "prompt_token_count", 0) or 0)
+                out_tok = int(getattr(meta, "candidates_token_count", 0) or 0)
+                usage = self.log_usage(
+                    case_id=case_id,
+                    ad_id=ad_id,
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    cache_hit=False,
+                )
+                try:
+                    payload = self._parse_json_response(response.text)
+                    return payload, usage
+                except json.JSONDecodeError as exc:
+                    last_exc = exc
+                    if json_attempt >= 2:
+                        raise
+            raise last_exc  # unreachable
+        finally:
+            if uploaded_file is not None:
+                try:
+                    client.files.delete(name=uploaded_file.name)
+                except Exception:
+                    pass
