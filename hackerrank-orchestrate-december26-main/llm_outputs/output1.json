@@ -1,0 +1,46 @@
+
+{
+  "ad_12": {
+    "ad_id": "ad_12",
+    "campaign_id": "campaign_03",
+    "brand": "Starbucks",
+    "ad_source": "campaign",
+    "media_path": "",
+    "media_type": "text",
+    "visual_summary": "Text-only ad",
+    "opening_scene": "On a tight break?",
+    "key_timestamps": [],
+    "copy_cta_notes": "The copy clearly identifies a pain point (tight break) and offers a convenient solution using the Starbucks app with pickup scheduling. The CTA 'Install Now' is direct and relevant for driving app downloads, though it could be slightly more action-oriented toward the specific benefit.",
+    "model_used": "gemini-3.5-flash-lite"
+  },
+  "ad_13": {
+    "ad_id": "ad_13",
+    "campaign_id": "campaign_03",
+    "brand": "Starbucks",
+    "ad_source": "campaign",
+    "media_path": "media/starbucks/scheduled-pickup-1094349916323568.mp4",
+    "media_type": "video",
+    "visual_summary": "A promotional video for Starbucks Rewards highlighting the 'order ahead in the app' feature with adjustable pickup times.",
+    "opening_scene": "A woman holding up a Starbucks iced green drink while smiling with text 'Coffee break? We've got you.'",
+    "key_timestamps": [
+      {
+        "timestamp": "00:00-00:01",
+        "description": "Opening hook featuring a woman with a Starbucks drink and text 'Coffee break? We've got you.'"
+      },
+      {
+        "timestamp": "00:02-00:03",
+        "description": "Demonstrating ordering ahead via phone app"
+      },
+      {
+        "timestamp": "00:04-00:07",
+        "description": "Pickup time selection interface showing ASAP and scheduled times"
+      },
+      {
+        "timestamp": "00:08-00:09",
+        "description": "Closing screen with call to action 'Download the app and join'"
+      }
+    ],
+    "copy_cta_notes": "Clear and concise messaging highlighting convenience and scheduling options, accompanied by a straightforward call to download the app.",
+    "model_used": "gemini-3.5-flash-lite"
+  }
+}
