@@ -6,7 +6,83 @@ import json
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel
+
 from llm_client import LLMClient
+
+
+class ScopeRefSchema(BaseModel):
+    scope_id: str
+
+
+class AllocationSchema(BaseModel):
+    ad_variant_id: str
+    scope: ScopeRefSchema
+    allocation_usd: float
+
+
+class PrimaryMetricSchema(BaseModel):
+    name: str
+    value: float | None = None
+    unit: str
+    status: str
+
+
+class SecondaryMetricSchema(BaseModel):
+    name: str
+    value: float | None = None
+    unit: str
+    status: str
+    operator: str
+    limit: float | None = None
+    meets_limit: bool | None = None
+
+
+class DecisionMetricSchema(BaseModel):
+    ad_variant_id: str
+    scope: ScopeRefSchema
+    spend_usd: float | None = None
+    qualifying_outcomes: int | None = None
+    primary: PrimaryMetricSchema
+    secondary: SecondaryMetricSchema
+
+
+class CreativeRecSchema(BaseModel):
+    ad_variant_id: str | None = None
+    element: str
+    reference: str | None = None
+    proposed_change: str
+    reason: str
+    source_id: str
+
+
+class ComparisonSchema(BaseModel):
+    status: str
+    comparison_id: str | None = None
+    arms: list[str]
+    varied: list[str]
+    held_fixed: list[str]
+    finding: str | None = None
+    decision_rule: str | None = None
+    estimated_cost_usd: float | None = None
+    available_for_test_usd: float | None = None
+    fits_budget: bool | None = None
+    fits_deadline: bool | None = None
+
+
+class EvidenceRefSchema(BaseModel):
+    source_id: str
+    detail: str
+
+
+class CampaignPlanSchema(BaseModel):
+    allocations_json: list[AllocationSchema]
+    unallocated_budget_usd: float
+    decision_metrics_json: list[DecisionMetricSchema]
+    creative_recommendations_json: list[CreativeRecSchema]
+    comparisons_json: list[ComparisonSchema]
+    evidence_refs_json: list[EvidenceRefSchema]
+    rationale: str
 
 
 def _ms_to_mmss(ms: int) -> str:
@@ -195,6 +271,13 @@ EVIDENCE BUNDLE:
 """
 
 
+def build_fallback_plan(request_row: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
+    """Deterministic fallback plan used for --dry-run or when LLM generation fails."""
+    plan = _build_dry_run_plan(request_row, evidence)
+    plan["rationale"] = plan["rationale"].replace("[dry-run]", "[fallback]")
+    return plan
+
+
 def generate_plan(
     request_row: dict[str, Any],
     evidence: dict[str, Any],
@@ -208,6 +291,7 @@ def generate_plan(
     dry_payload = _build_dry_run_plan(request_row, evidence) if dry_run else None
     raw_plan, usage = llm_client.generate_json(
         prompt,
+        response_schema=CampaignPlanSchema,
         dry_run=dry_run,
         dry_run_payload=dry_payload,
         case_id=evidence["case_id"],

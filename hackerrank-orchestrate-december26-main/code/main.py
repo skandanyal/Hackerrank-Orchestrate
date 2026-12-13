@@ -6,6 +6,7 @@ import argparse
 import csv
 import json
 import sys
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,7 @@ REPO_ROOT = CODE_DIR.parent
 if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
-from agent import generate_plan  # noqa: E402
+from agent import build_fallback_plan, generate_plan  # noqa: E402
 from creative_inspector import DEFAULT_CACHE_PATH, inspect_ads, load_cache  # noqa: E402
 from evidence import DEFAULT_DATASET_DIR, retrieve_case_evidence  # noqa: E402
 from llm_client import LLMClient  # noqa: E402
@@ -48,6 +49,8 @@ def run_pipeline(
     *,
     input_csv: Path,
     output_csv: Path,
+    start: int = 0,
+    end: int | None = None,
     limit: int | None = None,
     dry_run: bool = False,
     resume: bool = False,
@@ -55,19 +58,25 @@ def run_pipeline(
     dataset_dir: Path = DEFAULT_DATASET_DIR,
     cache_path: Path = DEFAULT_CACHE_PATH,
     traces_dir: Path = CODE_DIR / "traces" / "cases",
+    failed_dir: Path = CODE_DIR / "traces" / "failed",
     inspect_missing_creatives: bool = True,
 ) -> list[dict[str, Any]]:
     with open(input_csv, encoding="utf-8", newline="") as f:
         requests = list(csv.DictReader(f))
+    requests = requests[start:end]
     if limit is not None and limit > 0:
         requests = requests[:limit]
 
     llm_client = LLMClient(max_rpm=rpm)
     creatives_cache = load_cache(cache_path)
     traces_dir.mkdir(parents=True, exist_ok=True)
+    failed_dir.mkdir(parents=True, exist_ok=True)
     output_csv.parent.mkdir(parents=True, exist_ok=True)
 
     verified_rows: list[dict[str, Any]] = []
+    resumed_count = 0
+    processed_count = 0
+    fallback_cases: list[str] = []
 
     for req in requests:
         case_id = req["case_id"]
@@ -76,6 +85,7 @@ def run_pipeline(
             trace_data = json.loads(trace_file.read_text(encoding="utf-8"))
             if "verified_output" in trace_data:
                 verified_rows.append(trace_data["verified_output"])
+                resumed_count += 1
                 continue
 
         evidence = retrieve_case_evidence(req, dataset_dir=dataset_dir)
@@ -96,15 +106,29 @@ def run_pipeline(
 
         case_creatives = {aid: creatives_cache[aid] for aid in ad_ids if aid in creatives_cache}
 
-        raw_plan, usage = generate_plan(
-            req,
-            evidence,
-            case_creatives,
-            llm_client=llm_client,
-            dry_run=dry_run,
-        )
+        used_fallback = False
+        try:
+            raw_plan, usage = generate_plan(
+                req,
+                evidence,
+                case_creatives,
+                llm_client=llm_client,
+                dry_run=dry_run,
+            )
+        except Exception as exc:
+            used_fallback = True
+            fallback_cases.append(case_id)
+            (failed_dir / f"{case_id}.txt").write_text(
+                f"{type(exc).__name__}: {exc}\n\n{traceback.format_exc()}",
+                encoding="utf-8",
+            )
+            print(f"WARNING: {case_id} fell back to deterministic plan ({type(exc).__name__}: {exc})", file=sys.stderr)
+            raw_plan = build_fallback_plan(req, evidence)
+            usage = {"model": "fallback", "input_tokens": 0, "output_tokens": 0, "cache_hit": False, "estimated_cost_usd": 0.0}
+
         verified_plan, verifier_report = verify_and_repair_plan(raw_plan, evidence)
         verified_rows.append(verified_plan)
+        processed_count += 1
 
         trace_payload = {
             "case_id": case_id,
@@ -123,12 +147,18 @@ def run_pipeline(
             "raw_output": raw_plan,
             "verified_output": verified_plan,
             "verifier_result": verifier_report,
+            "used_fallback": used_fallback,
             "usage": usage,
         }
-        (traces_dir / f"{case_id}.json").write_text(
+        trace_file.write_text(
             json.dumps(trace_payload, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",
         )
+
+    print(
+        f"Batch summary: total={len(verified_rows)}, processed={processed_count}, "
+        f"resumed_skipped={resumed_count}, fallbacks={len(fallback_cases)} {fallback_cases}"
+    )
 
     with open(output_csv, "w", encoding="utf-8", newline="\n") as f:
         writer = csv.DictWriter(f, fieldnames=OUTPUT_COLUMNS, lineterminator="\n")
@@ -150,7 +180,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Generate verified campaign plans.")
     parser.add_argument("--input", type=Path, default=REPO_ROOT / "dataset" / "marketing_requests.csv")
     parser.add_argument("--output", type=Path, default=REPO_ROOT / "output.csv")
-    parser.add_argument("--limit", type=int, default=None, help="Process only the first N requests.")
+    parser.add_argument("--start", type=int, default=0, help="0-based inclusive start row index (default 0).")
+    parser.add_argument("--end", type=int, default=None, help="0-based exclusive end row index (default None = end of CSV).")
+    parser.add_argument("--limit", type=int, default=None, help="Process only the first N requests after slicing.")
     parser.add_argument("--dry-run", action="store_true", help="Run without calling external model APIs.")
     parser.add_argument("--resume", action="store_true", help="Skip cases already saved in code/traces/cases/<case_id>.json.")
     parser.add_argument("--rpm", type=float, default=10.0, help="Max requests per minute for live API calls (default 10).")
@@ -159,6 +191,8 @@ def main() -> None:
     rows = run_pipeline(
         input_csv=args.input,
         output_csv=args.output,
+        start=args.start,
+        end=args.end,
         limit=args.limit,
         dry_run=args.dry_run,
         resume=args.resume,

@@ -150,6 +150,7 @@ class LLMClient:
         prompt: str,
         *,
         media_path: Path | None = None,
+        response_schema: Any = None,
         dry_run: bool = False,
         dry_run_payload: dict[str, Any] | None = None,
         case_id: str | None = None,
@@ -197,10 +198,13 @@ class LLMClient:
                 contents.append(uploaded_file)
 
         contents.append(prompt)
-        config = types.GenerateContentConfig(
-            temperature=self.temperature,
-            response_mime_type="application/json",
-        )
+        config_kwargs: dict[str, Any] = {
+            "temperature": self.temperature,
+            "response_mime_type": "application/json",
+        }
+        if response_schema is not None:
+            config_kwargs["response_schema"] = response_schema
+        config = types.GenerateContentConfig(**config_kwargs)
         try:
             last_exc: Exception | None = None
             for json_attempt in range(3):
