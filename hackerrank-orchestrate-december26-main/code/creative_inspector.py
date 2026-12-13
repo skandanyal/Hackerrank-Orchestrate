@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sqlite3
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -126,13 +127,29 @@ def inspect_ads(
             "copy_cta_notes": f"CTA='{ad.get('cta') or ''}'",
         }
 
-        parsed, usage = client.generate_json(
-            prompt,
-            media_path=media_abs,
-            dry_run=dry_run,
-            dry_run_payload=dry_payload,
-            ad_id=ad_id,
-        )
+        try:
+            parsed, usage = client.generate_json(
+                prompt,
+                media_path=media_abs,
+                dry_run=dry_run,
+                dry_run_payload=dry_payload,
+                ad_id=ad_id,
+            )
+            if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
+                parsed = parsed[0]
+            if not isinstance(parsed, dict):
+                raise ValueError(f"Expected dict from creative inspection, got {type(parsed).__name__}")
+            model_used = usage["model"]
+        except Exception as exc:
+            print(f"WARNING: creative_inspector fallback for {ad_id} ({type(exc).__name__}: {exc})", file=sys.stderr)
+            parsed = {
+                "media_type": media_type,
+                "visual_summary": f"[fallback] {media_type} creative for {ad['brand']} ({ad_id})",
+                "opening_scene": (ad.get("ad_copy") or "")[:80] if media_type == "text" else f"[fallback] {media_rel}",
+                "key_timestamps": [],
+                "copy_cta_notes": f"CTA='{ad.get('cta') or ''}'",
+            }
+            model_used = "fallback"
 
         entry = {
             "ad_id": ad_id,
@@ -145,7 +162,7 @@ def inspect_ads(
             "opening_scene": parsed.get("opening_scene", ""),
             "key_timestamps": parsed.get("key_timestamps", []),
             "copy_cta_notes": parsed.get("copy_cta_notes", ""),
-            "model_used": usage["model"],
+            "model_used": model_used,
         }
         cache[ad_id] = entry
         results[ad_id] = entry

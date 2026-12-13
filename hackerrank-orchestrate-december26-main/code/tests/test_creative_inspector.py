@@ -92,3 +92,23 @@ def test_mock_mode_counts_tokens_once_then_caches(tmp_path: Path):
     assert lines[0]["estimated_cost_usd"] > 0.0
     assert lines[2]["cache_hit"] is True
     assert lines[2]["input_tokens"] == 0
+
+
+def test_creative_inspector_unwraps_list_and_falls_back_on_error(tmp_path: Path):
+    cache_path = tmp_path / "creatives.json"
+    log_path = tmp_path / "token_usage.jsonl"
+
+    def flaky_model(prompt: str, media_path: Path | None):
+        if "ad_13" in prompt:
+            raise RuntimeError("transient failure")
+        return (
+            [{"media_type": "text", "visual_summary": "Unwrapped", "opening_scene": "Hi", "key_timestamps": [], "copy_cta_notes": "Good"}],
+            10,
+            5,
+        )
+
+    client = LLMClient(token_log_path=log_path, mock_fn=flaky_model)
+    res = inspect_ads(ad_ids=["ad_12", "ad_13"], dataset_dir=DATASET_DIR, cache_path=cache_path, llm_client=client)
+    assert res["ad_12"]["visual_summary"] == "Unwrapped"
+    assert res["ad_13"]["model_used"] == "fallback"
+    assert "[fallback]" in res["ad_13"]["visual_summary"]

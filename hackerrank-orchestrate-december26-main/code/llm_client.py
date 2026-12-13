@@ -27,7 +27,9 @@ MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
 
 def estimate_cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
     in_rate, out_rate = MODEL_PRICING_PER_1M.get(model, (0.15, 0.60))
-    cost = (input_tokens / 1_000_000.0) * in_rate + (output_tokens / 1_000_000.0) * out_rate
+    cost = (input_tokens / 1_000_000.0) * in_rate + (
+        output_tokens / 1_000_000.0
+    ) * out_rate
     return round(cost, 6)
 
 
@@ -38,7 +40,9 @@ class LLMClient:
         self,
         token_log_path: Path = DEFAULT_LOG_PATH,
         env_path: Path | None = None,
-        mock_fn: Callable[[str, Path | None], tuple[dict[str, Any], int, int]] | None = None,
+        mock_fn: (
+            Callable[[str, Path | None], tuple[dict[str, Any], int, int]] | None
+        ) = None,
         max_rpm: float | None = None,
         max_retries: int = 6,
     ) -> None:
@@ -48,12 +52,14 @@ class LLMClient:
             load_dotenv(override=False)
 
         self.provider = "google"
-        self.model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-        self.temperature = float(os.getenv("GEMINI_TEMPERATURE", "0.2"))
+        self.model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+        self.temperature = float(os.getenv("GEMINI_TEMPERATURE", "0.0"))
         self._api_key = os.getenv("GEMINI_API_KEY", "")
         self.token_log_path = Path(token_log_path)
         self.mock_fn = mock_fn
-        self.max_rpm = float(max_rpm if max_rpm is not None else os.getenv("GEMINI_MAX_RPM", "10"))
+        self.max_rpm = float(
+            max_rpm if max_rpm is not None else os.getenv("GEMINI_MAX_RPM", "14")
+        )
         self.max_retries = max_retries
         self._last_call_ts: float = 0.0
         self._genai_client: Any = None
@@ -73,12 +79,25 @@ class LLMClient:
         if code in {429, 500, 502, 503, 504}:
             return True
         msg = str(exc).upper()
-        return any(tok in msg for tok in ("429", "RESOURCE_EXHAUSTED", "RATE LIMIT", "500", "502", "503", "504"))
+        return any(
+            tok in msg
+            for tok in (
+                "429",
+                "RESOURCE_EXHAUSTED",
+                "RATE LIMIT",
+                "500",
+                "502",
+                "503",
+                "504",
+            )
+        )
 
     @staticmethod
     def _extract_retry_delay(exc: Exception, attempt: int) -> float:
         msg = str(exc)
-        m = re.search(r"(?:retryDelay|retry in)\D*(\d+(?:\.\d+)?)\s*s?", msg, re.IGNORECASE)
+        m = re.search(
+            r"(?:retryDelay|retry in)\D*(\d+(?:\.\d+)?)\s*s?", msg, re.IGNORECASE
+        )
         if m:
             return min(90.0, float(m.group(1)) + 1.0)
         return min(60.0, 2.0 * (2**attempt))
@@ -101,18 +120,26 @@ class LLMClient:
             cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
             cleaned = re.sub(r"\s*```$", "", cleaned).strip()
         try:
-            return json.loads(cleaned)
+            parsed = json.loads(cleaned)
         except json.JSONDecodeError:
             start = cleaned.find("{")
             end = cleaned.rfind("}")
             if start != -1 and end > start:
-                return json.loads(cleaned[start : end + 1])
-            raise
+                parsed = json.loads(cleaned[start : end + 1])
+            else:
+                raise
+        if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
+            parsed = parsed[0]
+        if not isinstance(parsed, dict):
+            raise json.JSONDecodeError("Expected JSON object", cleaned, 0)
+        return parsed
 
     def _get_client(self) -> Any:
         if self._genai_client is None:
             if not self._api_key:
-                raise RuntimeError("GEMINI_API_KEY is not configured in environment/.env")
+                raise RuntimeError(
+                    "GEMINI_API_KEY is not configured in environment/.env"
+                )
             from google import genai  # lazy import so dry-run tests need no API setup
 
             self._genai_client = genai.Client(api_key=self._api_key)
@@ -138,7 +165,11 @@ class LLMClient:
             "input_tokens": int(input_tokens),
             "output_tokens": int(output_tokens),
             "cache_hit": bool(cache_hit),
-            "estimated_cost_usd": 0.0 if cache_hit else estimate_cost_usd(used_model, input_tokens, output_tokens),
+            "estimated_cost_usd": (
+                0.0
+                if cache_hit
+                else estimate_cost_usd(used_model, input_tokens, output_tokens)
+            ),
         }
         self.token_log_path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.token_log_path, "a", encoding="utf-8") as f:
@@ -189,10 +220,15 @@ class LLMClient:
             mime, _ = mimetypes.guess_type(str(media_path))
             mime = mime or "application/octet-stream"
             if mime.startswith("image/"):
-                contents.append(types.Part.from_bytes(data=media_path.read_bytes(), mime_type=mime))
+                contents.append(
+                    types.Part.from_bytes(data=media_path.read_bytes(), mime_type=mime)
+                )
             else:
                 uploaded_file = client.files.upload(file=str(media_path))
-                while getattr(uploaded_file.state, "name", str(uploaded_file.state)) == "PROCESSING":
+                while (
+                    getattr(uploaded_file.state, "name", str(uploaded_file.state))
+                    == "PROCESSING"
+                ):
                     time.sleep(1.0)
                     uploaded_file = client.files.get(name=uploaded_file.name)
                 contents.append(uploaded_file)

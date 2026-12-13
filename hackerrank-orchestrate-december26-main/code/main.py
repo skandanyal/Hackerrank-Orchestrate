@@ -56,14 +56,19 @@ def run_pipeline(
     resume: bool = False,
     rpm: float = 10.0,
     dataset_dir: Path = DEFAULT_DATASET_DIR,
-    cache_path: Path = DEFAULT_CACHE_PATH,
-    traces_dir: Path = CODE_DIR / "traces" / "cases",
+    cache_path: Path | None = None,
+    traces_dir: Path | None = None,
     failed_dir: Path = CODE_DIR / "traces" / "failed",
     inspect_missing_creatives: bool = True,
 ) -> list[dict[str, Any]]:
+    if cache_path is None:
+        cache_path = CODE_DIR / "cache" / ("creatives_dry_run.json" if dry_run else "creatives.json")
+    if traces_dir is None:
+        traces_dir = CODE_DIR / "traces" / ("dry_run_cases" if dry_run else "cases")
+
     with open(input_csv, encoding="utf-8", newline="") as f:
-        requests = list(csv.DictReader(f))
-    requests = requests[start:end]
+        all_requests = list(csv.DictReader(f))
+    requests = all_requests[start:end]
     if limit is not None and limit > 0:
         requests = requests[:limit]
 
@@ -160,18 +165,35 @@ def run_pipeline(
         f"resumed_skipped={resumed_count}, fallbacks={len(fallback_cases)} {fallback_cases}"
     )
 
+    existing_by_id: dict[str, dict[str, Any]] = {}
+    if output_csv.exists() and (start > 0 or end is not None):
+        with open(output_csv, encoding="utf-8", newline="") as f:
+            for r in csv.DictReader(f):
+                existing_by_id[r["case_id"]] = r
+
+    new_by_id: dict[str, dict[str, Any]] = {}
+    for plan in verified_rows:
+        row_out = {
+            "case_id": plan["case_id"],
+            "unallocated_budget_usd": plan["unallocated_budget_usd"],
+            "rationale": plan["rationale"],
+        }
+        for col in JSON_COLUMNS:
+            row_out[col] = _compact_json(plan[col])
+        new_by_id[plan["case_id"]] = row_out
+
+    merged_rows: list[dict[str, Any]] = []
+    for req in all_requests:
+        cid = req["case_id"]
+        if cid in new_by_id:
+            merged_rows.append(new_by_id[cid])
+        elif cid in existing_by_id:
+            merged_rows.append(existing_by_id[cid])
+
     with open(output_csv, "w", encoding="utf-8", newline="\n") as f:
         writer = csv.DictWriter(f, fieldnames=OUTPUT_COLUMNS, lineterminator="\n")
         writer.writeheader()
-        for plan in verified_rows:
-            row_out = {
-                "case_id": plan["case_id"],
-                "unallocated_budget_usd": plan["unallocated_budget_usd"],
-                "rationale": plan["rationale"],
-            }
-            for col in JSON_COLUMNS:
-                row_out[col] = _compact_json(plan[col])
-            writer.writerow(row_out)
+        writer.writerows(merged_rows)
 
     return verified_rows
 

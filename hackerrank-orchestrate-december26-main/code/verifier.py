@@ -57,6 +57,13 @@ def verify_and_repair_plan(
     repairs: list[str] = []
     errors: list[str] = []
 
+    if isinstance(raw_plan, list) and len(raw_plan) == 1 and isinstance(raw_plan[0], dict):
+        raw_plan = raw_plan[0]
+        repairs.append("Unwrapped 1-element list raw_plan to dict")
+    elif not isinstance(raw_plan, dict):
+        errors.append(f"raw_plan was {type(raw_plan).__name__}, expected dict")
+        raw_plan = {}
+
     case_id = str(evidence["case_id"])
     budget_usd = float(evidence["budget_usd"] or 0.0)
 

@@ -57,3 +57,8 @@ def test_generate_json_retries_on_malformed_json(tmp_path: Path):
     lines = [json.loads(l) for l in log_path.read_text(encoding="utf-8").splitlines() if l.strip()]
     assert len(lines) == 2
     assert all(l["input_tokens"] == 100 and l["output_tokens"] == 20 for l in lines)
+
+
+def test_parse_json_response_unwraps_single_element_list():
+    parsed = LLMClient._parse_json_response('[{"media_type": "image", "visual_summary": "ok"}]')
+    assert parsed == {"media_type": "image", "visual_summary": "ok"}
