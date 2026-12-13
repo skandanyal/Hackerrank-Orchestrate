@@ -120,3 +120,38 @@ def test_verifier_passes_clean_plan_and_reconciles_budget():
     assert report["valid"] is True
     assert plan["unallocated_budget_usd"] == 40
     assert len(plan["decision_metrics_json"]) == 2
+
+
+def test_verifier_drops_fabricated_analyzed_comparison_id():
+    ev = _mock_evidence()
+    ev["ab_tests"] = [{"comparison_id": "ab-test_01"}]
+    raw = {
+        "allocations_json": [{"ad_variant_id": "ad_1", "scope": {"scope_id": "scope_1"}, "allocation_usd": 60}],
+        "unallocated_budget_usd": 40,
+        "decision_metrics_json": [],
+        "creative_recommendations_json": [],
+        "comparisons_json": [
+            {
+                "status": "analyzed",
+                "comparison_id": "fabricated_comp_id",
+                "arms": ["a", "b"],
+                "varied": ["x"],
+                "held_fixed": ["y"],
+                "finding": "Fabricated finding.",
+            },
+            {
+                "status": "analyzed",
+                "comparison_id": "ab-test_01",
+                "arms": ["arm_01", "arm_02"],
+                "varied": ["x"],
+                "held_fixed": ["y"],
+                "finding": "Valid finding.",
+            },
+        ],
+        "evidence_refs_json": [{"source_id": "case_test", "detail": "Budget $100"}],
+        "rationale": "Allocated $60 to ad_1.",
+    }
+    plan, report = verify_and_repair_plan(raw, ev)
+    assert len(plan["comparisons_json"]) == 1
+    assert plan["comparisons_json"][0]["comparison_id"] == "ab-test_01"
+    assert any("fabricated_comp_id" in r for r in report["repairs"])

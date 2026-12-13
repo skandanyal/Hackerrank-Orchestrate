@@ -216,6 +216,7 @@ def verify_and_repair_plan(
     plan["decision_metrics_json"] = valid_metrics
 
     # 3. Validate comparisons_json
+    valid_ab_ids = {ab["comparison_id"] for ab in evidence.get("ab_tests", [])}
     valid_comps: list[dict[str, Any]] = []
     for comp in plan["comparisons_json"]:
         if not isinstance(comp, dict):
@@ -230,8 +231,12 @@ def verify_and_repair_plan(
                 comp[list_key] = [str(comp[list_key])] if comp.get(list_key) else []
                 repairs.append(f"Coerced comparison.{list_key} to list")
         if status == "analyzed":
-            if comp.get("comparison_id") is None or "finding" not in comp:
+            comp_id = comp.get("comparison_id")
+            if comp_id is None or "finding" not in comp:
                 errors.append("Dropped analyzed comparison missing comparison_id or finding")
+                continue
+            if comp_id not in valid_ab_ids:
+                repairs.append(f"Dropped fabricated analyzed comparison {comp_id!r} not in as_of ab_tests")
                 continue
         else:
             if comp.get("comparison_id") is not None:
